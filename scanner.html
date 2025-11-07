@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Scanner de Asistencia</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    body { font-family: Arial, sans-serif; padding:10px; }
+    #reader { width:100%; max-width:500px; margin: auto; }
+    #preview { margin-top:10px; }
+    button { padding:10px 16px; margin-top:8px; }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <h2>Scanner de Asistencia</h2>
+  <div id="reader"></div>
+
+  <div id="info" class="hidden">
+    <p>QR leído: <span id="qrContent"></span></p>
+    <label>Nombre (puede autocompletarse): <input id="nombre" type="text"></label><br>
+    <label>Documento: <input id="documento" type="text"></label><br>
+    <div id="preview">
+      <p>Toma una foto (opcional):</p>
+      <video id="video" autoplay playsinline style="width:100%;max-width:300px;"></video><br>
+      <button id="takePhoto">Tomar foto</button>
+      <canvas id="canvas" class="hidden"></canvas>
+    </div>
+    <button id="sendBtn">Enviar asistencia (Entrada)</button>
+  </div>
+
+  <script>
+    const qrContentEl = document.getElementById('qrContent');
+    const infoBox = document.getElementById('info');
+    const nombreEl = document.getElementById('nombre');
+    const docEl = document.getElementById('documento');
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    let lastQr = null;
+    let imageBase64 = null;
+
+    // Inicia la cámara para selfie (para tomar foto)
+    async function startCam() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }});
+        video.srcObject = stream;
+        video.play();
+      } catch (e) { console.error(e); }
+    }
+
+    // Inicializa el lector
+    function onScanSuccess(decodedText, decodedResult) {
+      if (decodedText === lastQr) return; // evita repetidos
+      lastQr = decodedText;
+      qrContentEl.textContent = decodedText;
+      infoBox.classList.remove('hidden');
+      // Si tu QR trae datos JSON puedes parsearlo
+      try {
+        const parsed = JSON.parse(decodedText);
+        if (parsed.nombre) nombreEl.value = parsed.nombre;
+        if (parsed.documento) docEl.value = parsed.documento;
+        if (parsed.id) { /* puedes usar parsed.id */ }
+      } catch(e) { /* no es JSON, quizá solo es un id */ }
+      startCam();
+    }
+
+    const html5QrcodeScanner = new Html5Qrcode("reader");
+    Html5Qrcode.getCameras().then(cameras => {
+      const cameraId = cameras && cameras.length ? cameras[0].id : null;
+      html5QrcodeScanner.start(
+        cameraId,
+        { fps: 10, qrbox: 250 },
+        onScanSuccess
+      ).catch(err => console.error(err));
+    }).catch(err=> console.error(err));
+
+    // foto
+    document.getElementById('takePhoto').addEventListener('click', () => {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0);
+      imageBase64 = canvas.toDataURL('image/jpeg', 0.8); // data:image/jpeg;base64,...
+      canvas.classList.remove('hidden');
+      alert('Foto tomada.');
+    });
+
+    // enviar
+    document.getElementById('sendBtn').addEventListener('click', async () => {
+      if (!lastQr) return alert('No se ha leído un QR.');
+      const payload = {
+        userId: lastQr,
+        nombre: nombreEl.value || '',
+        documento: docEl.value || '',
+        foto: imageBase64 || '',
+        evento: 'entrada',
+        origen: 'scanner_movil'
+      };
+      // Cambia esta URL por tu Web App URL de Google Apps Script
+      const ENDPOINT = 'https://script.google.com/macros/s/AKfycbys7d-Ed1Pl525oILX1WYrijvAmJw1aMRIwSArh8a2EUsm8FjDYKjvP06RR3kN3f4re/exec';
+      try {
+        const res = await fetch(ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          alert('Asistencia registrada correctamente.');
+          // limpiar para siguiente
+          lastQr = null;
+          infoBox.classList.add('hidden');
+          imageBase64 = null;
+        } else {
+          alert('Error: ' + (data.message || 'no response'));
+        }
+      } catch (e) {
+        console.error(e);
+        alert('Error al enviar: ' + e.message);
+      }
+    });
+  </script>
+</body>
+</html>
